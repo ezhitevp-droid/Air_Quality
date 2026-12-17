@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Air Quality Monitor</title>
+<meta name="claude:search" content="Air quality monitor dashboard showing PM2.5 readings from a simulated sensor, the US EPA Air Quality Index, a history chart, and alerts when air becomes unsafe.">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--text:#1d2129;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1115;--card:#171a21;--text:#e8eaed;--muted:#9aa0a6;--line:#2a2e37;--accent:#60a5fa;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1115;--card:#171a21;--text:#e8eaed;--muted:#9aa0a6;--line:#2a2e37;--accent:#60a5fa;color-scheme:dark}
+*{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+main{max-width:900px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:16px}
+h1{font-size:20px;margin:0}
+.muted{color:var(--muted);font-size:13px}
+.grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:720px){.grid{grid-template-columns:1fr 1.4fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.aqi{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:220px}
+.aqi .num{font-size:72px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;transition:color .4s}
+.badge{display:inline-block;margin-top:10px;padding:6px 14px;border-radius:999px;font-weight:600;font-size:14px}
+.advice{margin-top:12px;max-width:340px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.stat{background:var(--bg);border-radius:10px;padding:10px;text-align:center}
+.stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.alert{display:none;border-radius:12px;padding:12px 14px;margin-bottom:14px;color:#fff;font-weight:600;background:#dc2626}
+.alert.show{display:block}
+.alert.clear{background:#16a34a}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+svg{width:100%;height:200px;display:block}
+.log{list-style:none;padding:0;margin:10px 0 0;max-height:150px;overflow:auto;font-size:13px}
+.log li{padding:6px 0;border-top:1px solid var(--line)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+h2{font-size:15px;margin:0 0 6px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Air Quality Monitor</h1>
+      <div class="muted">PM2.5 · US EPA AQI · simulated sensor</div>
+    </div>
+    <div class="controls" style="margin-top:0">
+      <button id="pause">Pause</button>
+      <button id="smoke">Smoke event</button>
+      <button id="clean">Clean air</button>
+    </div>
+  </header>
+
+  <div id="alert" class="alert" role="alert"></div>
+
+  <div class="grid">
+    <section class="card aqi">
+      <div class="muted">Air Quality Index</div>
+      <div id="aqiNum" class="num">--</div>
+      <div id="badge" class="badge" style="background:var(--line)">Waiting for data</div>
+      <p id="advice" class="advice muted"></p>
+      <div class="stats" style="width:100%">
+        <div class="stat"><span class="muted">PM2.5 now</span><b id="pmNow">--</b></div>
+        <div class="stat"><span class="muted">Peak</span><b id="pmPeak">--</b></div>
+        <div class="stat"><span class="muted">Average</span><b id="pmAvg">--</b></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <h2>PM2.5 history (µg/m³)</h2>
+        <label class="muted">Alert when AQI ≥
+          <select id="threshold">
+            <option value="101">101 (sensitive groups)</option>
+            <option value="151" selected>151 (unhealthy)</option>
+            <option value="201">201 (very unhealthy)</option>
+          </select>
+        </label>
+      </div>
+      <svg id="chart" viewBox="0 0 600 200" preserveAspectRatio="none" aria-label="PM2.5 history chart"></svg>
+      <div class="muted" style="margin-top:6px">Dashed line: PM2.5 level that matches the alert threshold.</div>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Alert log</h2>
+    <ul id="log" class="log"><li class="muted">No alerts yet.</li></ul>
+  </section>
+
+  <p class="muted" style="margin-top:14px">Readings are simulated for demonstration. To use real hardware, replace the <code>nextReading()</code> function with your sensor's PM2.5 value (for example, from a PMS5003 or a serial feed).</p>
+</main>
+
+<script>
+// US EPA AQI breakpoints for PM2.5 (µg/m³ concentration → AQI), 2024 revision
+const BP = [
+  [0.0, 9.0, 0, 50, "Good"],
+  [9.1, 35.4, 51, 100, "Moderate"],
+  [35.5, 55.4, 101, 150, "Unhealthy for Sensitive Groups"],
+  [55.5, 125.4, 151, 200, "Unhealthy"],
+  [125.5, 225.4, 201, 300, "Very Unhealthy"],
+  [225.5, 500.4, 301, 500, "Hazardous"]
+];
+const COLORS = {
+  "Good": ["#00e400", "#000"],
+  "Moderate": ["#ffff00", "#000"],
+  "Unhealthy for Sensitive Groups": ["#ff7e00", "#000"],
+  "Unhealthy": ["#ff0000", "#fff"],
+  "Very Unhealthy": ["#8f3f97", "#fff"],
+  "Hazardous": ["#7e0023", "#fff"]
+};
+const ADVICE = {
+  "Good": "Air quality is satisfactory. Enjoy outdoor activity.",
+  "Moderate": "Acceptable. Unusually sensitive people should consider limiting prolonged outdoor exertion.",
+  "Unhealthy for Sensitive Groups": "Children, older adults, and people with heart or lung conditions should reduce outdoor exertion.",
+  "Unhealthy": "Everyone may begin to feel effects. Limit outdoor activity and keep windows closed.",
+  "Very Unhealthy": "Health alert: everyone may experience serious effects. Avoid outdoor exertion.",
+  "Hazardous": "Emergency conditions. Stay indoors, use air filtration, and follow local guidance."
+};
+
+function pm25ToAqi(c) {
+  if (c > 500.4) return { v: 500, name: "Hazardous" };
+  c = Math.round(c * 10) / 10;
+  for (const [cl, ch, il, ih, name] of BP) {
+    if (c >= cl && c <= ch) {
+      return { v: Math.round((ih - il) / (ch - cl) * (c - cl) + il), name };
+    }
+  }
+  return { v: 500, name: "Hazardous" };
+}
+
+// State
+const MAX_POINTS = 60;
+let history = [];
+let current = 8;
+let target = 8;
+let paused = false;
+let wasUnsafe = false;
+const alerts = [];
+
+// Simulated sensor: drifts toward a target with noise. Replace with real readings.
+function nextReading() {
+  if (Math.random() < 0.08) target = Math.max(0, 6 + Math.random() * 60);
+  current += (target - current) * 0.25 + (Math.random() - 0.5) * 2;
+  return Math.max(0, Math.min(500, current));
+}
+
+function fmtTime(d) {
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function render() {
+  const pm = history[history.length - 1];
+  const { v: aqi, name } = pm25ToAqi(pm);
+  const [bg, fg] = COLORS[name];
+  const threshold = Number(document.getElementById("threshold").value);
+  const unsafe = aqi >= threshold;
+
+  const num = document.getElementById("aqiNum");
+  num.textContent = aqi;
+  num.style.color = bg;
+
+  const badge = document.getElementById("badge");
+  badge.textContent = name;
+  badge.style.background = bg;
+  badge.style.color = fg;
+
+  document.getElementById("advice").textContent = ADVICE[name];
+  document.getElementById("pmNow").textContent = pm.toFixed(1);
+  document.getElementById("pmPeak").textContent = Math.max(...history).toFixed(1);
+  document.getElementById("pmAvg").textContent = (history.reduce((a, b) => a + b, 0) / history.length).toFixed(1);
+
+  const banner = document.getElementById("alert");
+  if (unsafe) {
+    banner.className = "alert show";
+    banner.textContent = `Unsafe air: AQI ${aqi} (${name}). Limit time outdoors and keep windows closed.`;
+  } else {
+    banner.className = "alert clear show";
+    banner.textContent = `Air is below your alert threshold (AQI ${aqi}).`;
+  }
+
+  // Log a new alert only when crossing into unsafe
+  if (unsafe && !wasUnsafe) {
+    alerts.unshift(`${fmtTime(new Date())}: AQI ${aqi} (${name}), PM2.5 ${pm.toFixed(1)} µg/m³`);
+    alerts.splice(8);
+    document.getElementById("log").innerHTML = alerts.map(a => `<li>${a}</li>`).join("");
+    if (window.Notification && Notification.permission === "granted") {
+      new Notification("Unsafe air quality", { body: `AQI ${aqi} (${name})` });
+    }
+  }
+  wasUnsafe = unsafe;
+
+  drawChart(threshold);
+}
+
+function drawChart(threshold) {
+  const svg = document.getElementById("chart");
+  const W = 600, H = 200, top = 10, bottom = 10;
+  const maxY = Math.max(60, Math.ceil(Math.max(...history, pm25ToThreshold(threshold)) / 20) * 20 + 10);
+  const y = v => H - bottom - (v / maxY) * (H - top - bottom);
+  const x = i => (i / (MAX_POINTS - 1)) * W;
+  const pts = history.map((v, i) => `${x(i + (MAX_POINTS - history.length))},${y(v)}`).join(" ");
+  const ty = y(pm25ToThreshold(threshold));
+  svg.innerHTML = `
+    <line x1="0" x2="${W}" y1="${ty}" y2="${ty}" stroke="#ef4444" stroke-dasharray="6 6" stroke-width="1.5"/>
+    <polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+  `;
+}
+
+// Lowest PM2.5 concentration that reaches a given AQI (inverse of the breakpoints)
+function pm25ToThreshold(aqiT) {
+  for (const [cl, ch, il, ih] of BP) {
+    if (aqiT >= il && aqiT <= ih) return cl + (aqiT - il) * (ch - cl) / (ih - il);
+  }
+  return 500;
+}
+
+function tick() {
+  if (paused) return;
+  history.push(nextReading());
+  if (history.length > MAX_POINTS) history.shift();
+  render();
+}
+
+document.getElementById("pause").onclick = e => {
+  paused = !paused;
+  e.target.textContent = paused ? "Resume" : "Pause";
+};
+document.getElementById("smoke").onclick = () => { target = 190; };
+document.getElementById("clean").onclick = () => { target = 6; };
+document.getElementById("threshold").onchange = () => { if (history.length) render(); };
+
+// Seed history so the chart is not empty
+for (let i = 0; i < MAX_POINTS; i++) history.push(nextReading());
+render();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>
